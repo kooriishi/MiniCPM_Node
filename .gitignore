@@ -1,0 +1,9 @@
+/build/
+/install/
+/log/
+/model/
+__pycache__/
+*.pyc
+
+# VS Code
+.vscode/

@@ -1,0 +1,54 @@
+audio_manager_node:
+  ros__parameters:
+    # Bind the tested HUAWEI USB Audio device explicitly. Never use `default`:
+    # PulseAudio can silently fall back to the laptop codec after USB reconnect.
+    capture_device: "hw:CARD=Joy,DEV=0"
+    playback_device: "hw:CARD=Joy,DEV=0"
+    # Follow the probed Sound Joy hardware contract. AEC/model input remains
+    # 16 kHz after the 4-channel microphone frame is downmixed; MiniCPM's
+    # 24 kHz output is resampled once to the hardware-native 48 kHz playback.
+    capture_sample_rate: 16000
+    playback_sample_rate: 48000
+    capture_channels: 4
+    playback_channels: 2
+    period_ms: 10
+    alsa_buffer_ms: 50
+    playback_start_buffer_ms: 200
+    max_playback_buffer_ms: 3000
+    mic_topic: /audio/mic
+    playback_topic: /audio/playback
+    render_reference_topic: /audio/render_reference
+    playback_active_topic: /audio/playback_active
+    playback_clear_topic: /audio/playback_clear
+
+minicpm_realtime_node:
+  ros__parameters:
+    gateway_url: "wss://192.168.45.208:8006/v1/realtime?mode=audio"
+    # The demo normally uses a self-signed certificate on a private IP.
+    # Install a trusted certificate and set this true for production.
+    verify_tls: false
+    reconnect_delay_ms: 2000
+
+    mic_topic: /audio/mic
+    render_reference_topic: /audio/render_reference
+    aec_topic: /audio/aec
+    playback_topic: /audio/playback
+    playback_active_topic: /audio/playback_active
+    playback_clear_topic: /audio/playback_clear
+    text_topic: /minicpm/text
+    status_topic: /minicpm/status
+
+    stream_delay_ms: 20
+    uplink_chunk_ms: 1000
+    max_aec_queue_frames: 200
+    publish_aec: true
+    force_listen: false
+    barge_in_enabled: true
+    funasr_vad_model_path: "/home/wzc/projects/RobotPro/voiceInterrupt/MiniCPM_Node/model/vad"
+    barge_in_vad_window_ms: 200
+    barge_in_activation_ms: 150
+    barge_in_release_ms: 600
+    barge_in_min_rms: 0.008
+    barge_in_cloud_timeout_ms: 3000
+    length_penalty: 1.1
+    system_prompt: "你是机器人上的实时语音助手，请使用简洁自然的中文回答。"

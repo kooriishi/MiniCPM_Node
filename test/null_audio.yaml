@@ -1,0 +1,32 @@
+audio_manager_node:
+  ros__parameters:
+    capture_device: "null"
+    playback_device: "null"
+    device_sample_rate: 48000
+    capture_channels: 1
+    playback_channels: 1
+    period_ms: 10
+    playback_start_buffer_ms: 200
+    max_playback_buffer_ms: 1000
+    mic_topic: /audio/mic
+    playback_topic: /audio/playback
+    render_reference_topic: /audio/render_reference
+
+minicpm_realtime_node:
+  ros__parameters:
+    gateway_url: "wss://192.168.45.208:8006/v1/realtime?mode=audio"
+    verify_tls: false
+    reconnect_delay_ms: 2000
+    mic_topic: /audio/mic
+    render_reference_topic: /audio/render_reference
+    aec_topic: /audio/aec
+    playback_topic: /audio/playback
+    text_topic: /minicpm/text
+    status_topic: /minicpm/status
+    stream_delay_ms: 20
+    uplink_chunk_ms: 1000
+    max_aec_queue_frames: 200
+    publish_aec: true
+    force_listen: false
+    length_penalty: 1.1
+    system_prompt: "这是链路测试。请仅监听。"

@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>minicpm_realtime</name>
+  <version>0.1.0</version>
+  <description>ROS 2 full-duplex audio bridge with WebRTC AEC and MiniCPM-o Realtime API.</description>
+
+  <maintainer email="wzc@example.com">wzc</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>rosidl_default_generators</buildtool_depend>
+
+  <depend>builtin_interfaces</depend>
+  <depend>rclcpp</depend>
+  <depend>std_msgs</depend>
+  <depend>rosidl_default_runtime</depend>
+
+  <depend>libasound2-dev</depend>
+  <depend>libboost-system-dev</depend>
+  <depend>libboost-thread-dev</depend>
+  <depend>libjsoncpp-dev</depend>
+  <depend>libssl-dev</depend>
+
+  <exec_depend>ros2launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>alsa-utils</exec_depend>
+
+  <member_of_group>rosidl_interface_packages</member_of_group>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
