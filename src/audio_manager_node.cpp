@@ -26,24 +26,25 @@ namespace {
 
 class AlsaPcm {
  public:
-  AlsaPcm(
-      const std::string& device,
-      snd_pcm_stream_t stream,
-      unsigned int requested_rate,
-      unsigned int channels,
-      int period_ms,
-      int buffer_ms)
+  /// @brief 
+  /// @param device 控制的声卡
+  /// @param stream SND_PCM_STREAM_CAPTURE | SND_PCM_STREAM_PLAYBACK
+  /// @param requested_rate 采样率
+  /// @param channels 声道数
+  /// @param period_ms ALSA每次希望以多大的一块数据作为一个处理周期
+  /// @param buffer_ms ALSA硬件缓冲区大概准备多少毫秒
+  AlsaPcm(const std::string& device, snd_pcm_stream_t stream, unsigned int requested_rate, unsigned int channels, int period_ms, int buffer_ms)
       : stream_(stream), channels_(channels) {
-    int status = snd_pcm_open(&handle_, device.c_str(), stream, 0);
+    int status = snd_pcm_open(&handle_, device.c_str(), stream, 0);     // 0 即 blocking mode，麦克风数据未准备好会阻塞等待
     if (status < 0) {
-      throw std::runtime_error("snd_pcm_open(" + device + ") failed: " + snd_strerror(status));
+      throw std::runtime_error("snd_pcm_open(" + device + ") failed: " + snd_strerror(status)); // snd_strerror错误码转成字符串
     }
 
-    snd_pcm_hw_params_t* params = nullptr;
-    snd_pcm_hw_params_alloca(&params);
-    check(snd_pcm_hw_params_any(handle_, params), "hw_params_any");
-    check(snd_pcm_hw_params_set_access(handle_, params, SND_PCM_ACCESS_RW_INTERLEAVED), "set_access");
-    check(snd_pcm_hw_params_set_format(handle_, params, SND_PCM_FORMAT_S16_LE), "set_format(S16_LE)");
+    snd_pcm_hw_params_t* params = nullptr;    // ALSA PCM Hardware Parameters配置对象
+    snd_pcm_hw_params_alloca(&params);        // 用栈空间完成临时参数对象的分配
+    check(snd_pcm_hw_params_any(handle_, params), "hw_params_any");   // 先把params初始化成当前设备允许的完整硬件参数空间
+    check(snd_pcm_hw_params_set_access(handle_, params, SND_PCM_ACCESS_RW_INTERLEAVED), "set_access");  // RW=使用read/write API; INTERLEAVED=多声道数据交错排列
+    check(snd_pcm_hw_params_set_format(handle_, params, SND_PCM_FORMAT_S16_LE), "set_format(S16_LE)");  // S=Signed，16=16bit, LE=Little Endian
     check(snd_pcm_hw_params_set_channels(handle_, params, channels_), "set_channels");
 
     rate_ = requested_rate;
@@ -53,11 +54,11 @@ class AlsaPcm {
     check(snd_pcm_hw_params_set_period_size_near(handle_, params, &period, &direction),"set_period_size_near");
     snd_pcm_uframes_t buffer = static_cast<snd_pcm_uframes_t>(static_cast<std::uint64_t>(rate_) * static_cast<unsigned int>(buffer_ms) / 1000U);
     check(snd_pcm_hw_params_set_buffer_size_near(handle_, params, &buffer),"set_buffer_size_near");
-    check(snd_pcm_hw_params(handle_, params), "apply_hw_params");
 
-    snd_pcm_hw_params_get_period_size(params, &period_frames_, &direction);
+    check(snd_pcm_hw_params(handle_, params), "apply_hw_params");  // 把这套hardware parameters应用给PCM设备
+    snd_pcm_hw_params_get_period_size(params, &period_frames_, &direction); // 读取最终的period
     snd_pcm_hw_params_get_buffer_size(params, &buffer_frames_);
-    check(snd_pcm_prepare(handle_), "prepare");
+    check(snd_pcm_prepare(handle_), "prepare"); // 设备进入准备状态
   }
 
   ~AlsaPcm() {
@@ -76,11 +77,15 @@ class AlsaPcm {
   std::uint64_t recoveryCount() const { return recovery_count_.load(); }
   std::uint64_t shortIoCount() const { return short_io_count_.load(); }
 
+  /// @brief 麦克风真正读取数据的函数
+  /// @param output 数据写入的位置
+  /// @param frames 读取多少PCM frame
+  /// @return 
   bool read(std::int16_t* output, snd_pcm_uframes_t frames) {
     snd_pcm_sframes_t result = snd_pcm_readi(handle_, output, frames);
     if (result < 0) {
       recovery_count_.fetch_add(1U);
-      result = snd_pcm_recover(handle_, static_cast<int>(result), 1);
+      result = snd_pcm_recover(handle_, static_cast<int>(result), 1); // ALSA的错误辅助恢复接口
       if (result < 0) {
         return false;
       }
@@ -92,9 +97,13 @@ class AlsaPcm {
     return result == static_cast<snd_pcm_sframes_t>(frames);
   }
 
+  /// @brief 扬声器写入数据函数
+  /// @param input 
+  /// @param frames 
+  /// @return 
   bool write(const std::int16_t* input, snd_pcm_uframes_t frames) {
-    std::lock_guard<std::mutex> lock(write_mutex_);
-    snd_pcm_uframes_t offset = 0;
+    std::lock_guard<std::mutex> lock(write_mutex_);   // write()和resetPlayback()会同时竞争playback
+    snd_pcm_uframes_t offset = 0;   // 用于解决short write问题
     while (offset < frames) {
       snd_pcm_sframes_t result = snd_pcm_writei(handle_, input + offset * channels_, frames - offset);
 
@@ -123,17 +132,18 @@ class AlsaPcm {
       return false;
     }
     std::lock_guard<std::mutex> lock(write_mutex_);
-    const int drop_status = snd_pcm_drop(handle_);
-    const int prepare_status = snd_pcm_prepare(handle_);
+    const int drop_status = snd_pcm_drop(handle_);  // 立即停
+    const int prepare_status = snd_pcm_prepare(handle_);  // 立即接上 prepare重新进入可播放状态
     return drop_status >= 0 && prepare_status >= 0;
   }
 
+  /// @brief 用于 Node正在退出
   void interrupt() {
     if (handle_ != nullptr) {
       // abort() is the ALSA operation that also wakes threads blocked inside
       // readi/writei. Some Pulse/default plugins do not unblock capture on
       // drop() alone during ROS shutdown.
-      if (snd_pcm_abort(handle_) < 0) {
+      if (snd_pcm_abort(handle_) < 0) {   // abort的目的是把正在阻塞的 readi/writei 唤醒/终止
         snd_pcm_drop(handle_);
       }
     }
@@ -189,12 +199,13 @@ class AudioManagerNode final : public rclcpp::Node {
     const std::string playback_active_topic = declare_parameter<std::string>("playback_active_topic", "/audio/playback_active");
     const std::string playback_clear_topic = declare_parameter<std::string>("playback_clear_topic", "/audio/playback_clear");
 
-    const auto qos = rclcpp::SensorDataQoS().keep_last(20);
+    const auto qos = rclcpp::SensorDataQoS().keep_last(20); // 针对传感器数据的QoS
     mic_publisher_ = create_publisher<msg::AudioFrame>(mic_topic, qos);
     render_publisher_ = create_publisher<msg::AudioFrame>(render_topic, qos);
-    playback_subscription_ = create_subscription<msg::AudioFrame>(
-        playback_topic, qos,
+
+    playback_subscription_ = create_subscription<msg::AudioFrame>(playback_topic, qos,
         [this](msg::AudioFrame::ConstSharedPtr message) { enqueuePlayback(*message); });
+
     const auto state_qos = rclcpp::QoS(1).reliable().transient_local();
     playback_active_publisher_ = create_publisher<std_msgs::msg::Bool>(playback_active_topic, state_qos);
 
@@ -254,11 +265,11 @@ class AudioManagerNode final : public rclcpp::Node {
     const auto frames = capture_->periodFrames();
     std::vector<std::int16_t> interleaved(static_cast<std::size_t>(frames) * capture_->channels());
 
-    while (!stopping_.load()) {
-      if (!capture_->read(interleaved.data(), frames)) {
+    while (!stopping_.load()) {           // 只要程序还在进行
+      if (!capture_->read(interleaved.data(), frames)) {  // 读取10ms麦克风
 
         if (!stopping_.load()) {
-          RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 2000, "ALSA capture read failed");
+          RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 2000, "ALSA capture read failed");  // 即使错误连续发生，最多大约每 2 秒打印一次这条错误
         }
         continue;
       }
@@ -269,22 +280,23 @@ class AudioManagerNode final : public rclcpp::Node {
       message.channels = static_cast<std::uint8_t>(capture_->channels());
       message.encoding = "pcm_s16le";
       message.data = pcm16ToBytes(interleaved.data(), interleaved.size());
-      mic_publisher_->publish(std::move(message));
+      mic_publisher_->publish(std::move(message));    // 发布10ms麦克风
     }
   }
 
+  /// @brief 负责把 /audio/playback收到的任意支持格式音频统一转成 48kHz、mono、PCM16sample,然后放进软件播放队列
+  /// @param message 
   void enqueuePlayback(const msg::AudioFrame& message) {
 
     try {
-      auto mono = decodeToMonoPcm16(message.data, message.encoding, message.channels);
+      auto mono = decodeToMonoPcm16(message.data, message.encoding, message.channels);  // 将ROS2 AudioFrame中的uint8[] data转换为std::vector<std::int16_t>
       std::lock_guard<std::mutex> lock(playback_mutex_);
       const int input_rate = static_cast<int>(message.sample_rate);
       if (input_rate <= 0) {
         throw std::invalid_argument("playback sample rate is zero");
       }
       if (!playback_resampler_ || playback_input_rate_ != input_rate) {
-        playback_resampler_ = std::make_unique<StreamingResampler>(
-            input_rate, static_cast<int>(playback_rate_));
+        playback_resampler_ = std::make_unique<StreamingResampler>(input_rate, static_cast<int>(playback_rate_));
         playback_input_rate_ = input_rate;
       }
       auto samples = playback_resampler_->process(mono.data(), mono.size());

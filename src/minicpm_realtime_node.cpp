@@ -80,11 +80,13 @@ bool parseJson(const std::string& source, Json::Value& output, std::string& erro
 class FrameConverter {
  public:
   std::vector<AecFrame> append(const minicpm_realtime::msg::AudioFrame& message) {
+
     if (message.sample_rate == 0U) {
       throw std::invalid_argument("sample_rate is zero");
     }
     auto mono = decodeToMonoPcm16(message.data, message.encoding, message.channels);
     const int input_rate = static_cast<int>(message.sample_rate);
+
     if (!resampler_ || input_rate_ != input_rate) {
       resampler_ = std::make_unique<StreamingResampler>(input_rate, kAecSampleRate);
       input_rate_ = input_rate;
@@ -97,14 +99,12 @@ class FrameConverter {
     std::size_t offset = 0U;
     while (pending_.size() - offset >= kAecFrameSamples) {
       AecFrame frame{};
-      std::copy_n(pending_.begin() + static_cast<std::ptrdiff_t>(offset),
-                  kAecFrameSamples, frame.begin());
+      std::copy_n(pending_.begin() + static_cast<std::ptrdiff_t>(offset),kAecFrameSamples, frame.begin());
       frames.push_back(frame);
       offset += kAecFrameSamples;
     }
     if (offset != 0U) {
-      pending_.erase(pending_.begin(),
-                     pending_.begin() + static_cast<std::ptrdiff_t>(offset));
+      pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(offset));
     }
     return frames;
   }
@@ -122,34 +122,28 @@ class MiniCpmRealtimeNode final : public rclcpp::Node {
   MiniCpmRealtimeNode()
       : Node("minicpm_realtime_node"),
         mic_topic_(declare_parameter<std::string>("mic_topic", "/audio/mic")),
-        render_topic_(declare_parameter<std::string>(
-            "render_reference_topic", "/audio/render_reference")),
-        playback_topic_(declare_parameter<std::string>(
-            "playback_topic", "/audio/playback")),
+        render_topic_(declare_parameter<std::string>("render_reference_topic", "/audio/render_reference")),
+        playback_topic_(declare_parameter<std::string>("playback_topic", "/audio/playback")),
         aec_topic_(declare_parameter<std::string>("aec_topic", "/audio/aec")),
         text_topic_(declare_parameter<std::string>("text_topic", "/minicpm/text")),
         status_topic_(declare_parameter<std::string>("status_topic", "/minicpm/status")),
-        gateway_url_(declare_parameter<std::string>(
-            "gateway_url", "wss://192.168.45.208:8006/v1/realtime?mode=audio")),
-        system_prompt_(declare_parameter<std::string>(
-            "system_prompt", "你是机器人上的实时语音助手，请使用简洁自然的中文回答。")),
+        gateway_url_(declare_parameter<std::string>("gateway_url", "wss://192.168.45.208:8006/v1/realtime?mode=audio")),
+        system_prompt_(declare_parameter<std::string>("system_prompt", "你是机器人上的实时语音助手，请使用简洁自然的中文回答。")),
         verify_tls_(declare_parameter<bool>("verify_tls", false)),
         publish_aec_(declare_parameter<bool>("publish_aec", true)),
         force_listen_(declare_parameter<bool>("force_listen", false)),
         barge_in_enabled_(declare_parameter<bool>("barge_in_enabled", true)),
-        vad_model_path_(declare_parameter<std::string>(
-            "funasr_vad_model_path",
-            "/home/wzc/projects/RobotPro/voiceInterrupt/voicews/my_funasr_demo/model/vad")),
+        vad_model_path_(declare_parameter<std::string>("funasr_vad_model_path", "/home/wzc/projects/RobotPro/voiceInterrupt/voicews/my_funasr_demo/model/vad")),
         vad_window_ms_(declare_parameter<int>("barge_in_vad_window_ms", 200)),
         vad_activation_ms_(declare_parameter<int>("barge_in_activation_ms", 150)),
         vad_release_ms_(declare_parameter<int>("barge_in_release_ms", 600)),
         vad_min_rms_(declare_parameter<double>("barge_in_min_rms", 0.008)),
-        barge_cloud_timeout_ms_(
-            declare_parameter<int>("barge_in_cloud_timeout_ms", 3000)),
+        barge_cloud_timeout_ms_(declare_parameter<int>("barge_in_cloud_timeout_ms", 3000)),
         length_penalty_(declare_parameter<double>("length_penalty", 1.1)),
         chunk_ms_(declare_parameter<int>("uplink_chunk_ms", 1000)),
         max_queue_frames_(declare_parameter<int>("max_aec_queue_frames", 200)),
         aec_(declare_parameter<int>("stream_delay_ms", 20)) {
+
     if (chunk_ms_ <= 0 || (kAecSampleRate * chunk_ms_) % 1000 != 0) {
       throw std::invalid_argument("uplink_chunk_ms must form an integer 16 kHz frame");
     }
@@ -167,27 +161,23 @@ class MiniCpmRealtimeNode final : public rclcpp::Node {
     uplink_buffer_.reserve(uplink_samples_);
 
     const auto qos = rclcpp::SensorDataQoS().keep_last(20);
-    mic_subscription_ = create_subscription<msg::AudioFrame>(
-        mic_topic_, qos,
+    mic_subscription_ = create_subscription<msg::AudioFrame>(mic_topic_, qos,
         [this](msg::AudioFrame::ConstSharedPtr message) { onMic(*message); });
-    render_subscription_ = create_subscription<msg::AudioFrame>(
-        render_topic_, qos,
+
+    render_subscription_ = create_subscription<msg::AudioFrame>(render_topic_, qos,
         [this](msg::AudioFrame::ConstSharedPtr message) { onRender(*message); });
 
-    const std::string playback_active_topic = declare_parameter<std::string>(
-        "playback_active_topic", "/audio/playback_active");
-    const std::string playback_clear_topic = declare_parameter<std::string>(
-        "playback_clear_topic", "/audio/playback_clear");
+    const std::string playback_active_topic = declare_parameter<std::string>("playback_active_topic", "/audio/playback_active");
+    const std::string playback_clear_topic = declare_parameter<std::string>("playback_clear_topic", "/audio/playback_clear");
     const auto playback_state_qos = rclcpp::QoS(1).reliable().transient_local();
-    playback_active_subscription_ = create_subscription<std_msgs::msg::Bool>(
-        playback_active_topic, playback_state_qos,
+
+    playback_active_subscription_ = create_subscription<std_msgs::msg::Bool>(playback_active_topic, playback_state_qos,
         [this](std_msgs::msg::Bool::ConstSharedPtr message) {
           playback_active_.store(message->data);
         });
 
     playback_publisher_ = create_publisher<msg::AudioFrame>(playback_topic_, qos);
-    playback_clear_publisher_ =
-        create_publisher<std_msgs::msg::Empty>(playback_clear_topic, 10);
+    playback_clear_publisher_ =create_publisher<std_msgs::msg::Empty>(playback_clear_topic, 10);
     aec_publisher_ = create_publisher<msg::AudioFrame>(aec_topic_, qos);
     text_publisher_ = create_publisher<std_msgs::msg::String>(text_topic_, 20);
     status_publisher_ = create_publisher<std_msgs::msg::String>(status_topic_, 20);
@@ -253,8 +243,7 @@ class MiniCpmRealtimeNode final : public rclcpp::Node {
       }
       queue_condition_.notify_one();
     } catch (const std::exception& error) {
-      RCLCPP_ERROR_THROTTLE(
-          get_logger(), *get_clock(), 2000, "Invalid mic audio: %s", error.what());
+      RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 2000, "Invalid mic audio: %s", error.what());
     }
   }
 
@@ -271,8 +260,7 @@ class MiniCpmRealtimeNode final : public rclcpp::Node {
         render_frames_.push_back(std::move(frame));
       }
     } catch (const std::exception& error) {
-      RCLCPP_ERROR_THROTTLE(
-          get_logger(), *get_clock(), 2000, "Invalid render reference: %s", error.what());
+      RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 2000, "Invalid render reference: %s", error.what());
     }
   }
 
@@ -341,8 +329,7 @@ class MiniCpmRealtimeNode final : public rclcpp::Node {
     if (!barge_in_enabled_ || !vad_) {
       return;
     }
-    const bool monitoring = playback_active_.load() || model_speaking_.load() ||
-                            barge_in_active_.load();
+    const bool monitoring = playback_active_.load() || model_speaking_.load() || barge_in_active_.load();
     if (!monitoring) {
       vad_->reset();
       vad_speech_ms_.store(0);
@@ -387,15 +374,12 @@ class MiniCpmRealtimeNode final : public rclcpp::Node {
       }
     }
 
-    if (!barge_user_speaking_.load() && cloud_listen_confirmed_.load() &&
-        force_listen_sent_.load()) {
+    if (!barge_user_speaking_.load() && cloud_listen_confirmed_.load() && force_listen_sent_.load()) {
       finishBargeIn("cloud_listen_confirmed");
       return;
     }
-    if (!barge_user_speaking_.load() &&
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - barge_started_at_)
-                .count() >= barge_cloud_timeout_ms_) {
+    if (!barge_user_speaking_.load() && std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - barge_started_at_).count() >= barge_cloud_timeout_ms_) {
       finishBargeIn("cloud_listen_timeout");
     }
   }
@@ -412,6 +396,7 @@ class MiniCpmRealtimeNode final : public rclcpp::Node {
     vad_speech_ms_.store(0);
     vad_silence_ms_.store(0);
     publishStatus(std::string("barge_in_finished:") + reason);
+
     if (std::string(reason) == "cloud_listen_timeout") {
       RCLCPP_WARN(
           get_logger(),
@@ -446,9 +431,7 @@ class MiniCpmRealtimeNode final : public rclcpp::Node {
             get_logger(), "Uploaded AEC audio chunk #%lu (%d ms, 16 kHz float32)",
             static_cast<unsigned long>(uplink_chunks_sent_), chunk_ms_);
       }
-      uplink_buffer_.erase(
-          uplink_buffer_.begin(),
-          uplink_buffer_.begin() + static_cast<std::ptrdiff_t>(uplink_samples_));
+      uplink_buffer_.erase(uplink_buffer_.begin(), uplink_buffer_.begin() + static_cast<std::ptrdiff_t>(uplink_samples_));
     }
   }
 
@@ -482,8 +465,7 @@ class MiniCpmRealtimeNode final : public rclcpp::Node {
       return;
     }
     const std::string type = event.get("type", "").asString();
-    if ((type == "session.queue_done" || type == "queue_done") &&
-        !session_init_sent_.exchange(true)) {
+    if ((type == "session.queue_done" || type == "queue_done") && !session_init_sent_.exchange(true)) {
       transitionTo(SessionState::kInitializing, "session.queue_done");
       Json::Value init;
       init["type"] = "session.init";
@@ -570,8 +552,7 @@ class MiniCpmRealtimeNode final : public rclcpp::Node {
         }
       }
       publishStatus("model_listening");
-      RCLCPP_INFO_THROTTLE(
-          get_logger(), *get_clock(), 5000, "MiniCPM response: listen");
+      RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 5000, "MiniCPM response: listen");
     }
   }
 
